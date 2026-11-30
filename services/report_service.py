@@ -31,6 +31,8 @@ except ImportError:  # pragma: no cover - optional dependency during testing
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from config import (
+    ANOMALY_FULL_DAY_SAMPLES,
+    ANOMALY_MIN_DAY_SAMPLES,
     ANOMALY_MONITORING_THRESHOLD,
     CHANGEPOINT_SEVERITY_THRESHOLD,
     BASE_DIR,
@@ -40,7 +42,7 @@ from config import (
     TIMEZONE,
 )
 from database import get_snowflake_session
-from services import algorithm_changes, email_service, joke_service, subscription_store
+from services import algorithm_changes, email_service, holidays, joke_service, subscription_store
 from utils.query_utils import normalize_date
 from utils.error_handler import handle_auth_error_retry
 
@@ -712,10 +714,11 @@ def fetch_monitoring_anomaly_rows(
         SELECT
             a.*,
             POWER(
-                a.ANOMALY_SAMPLES::FLOAT / NULLIF(a.TOTAL_SAMPLES::FLOAT, 0),
+                a.ANOMALY_SAMPLES::FLOAT / {ANOMALY_FULL_DAY_SAMPLES}.0,
                 2
             ) * (a.TOTAL_EXCESS_SECONDS / 60.0) * 100 AS SEVERITY_SCORE
         FROM aggregated a
+        WHERE a.TOTAL_SAMPLES >= {ANOMALY_MIN_DAY_SAMPLES}
     )
     SELECT
         XD,
@@ -1797,8 +1800,17 @@ def _render_combined_chart_block(pdf, meta: Dict[str, Any], image_bytes: Optiona
 
 
 
-def _render_algorithm_change_notice(pdf, notes: Sequence[str]) -> None:
-    """Prominent call-out at the top of the PDF for INRIX algorithm changes."""
+NOTICE_WARNING = {"fill": (255, 244, 229), "border": (245, 185, 113), "accent": (230, 81, 0),
+                  "title": (179, 60, 0), "text": (93, 46, 0)}
+NOTICE_INFO = {"fill": (232, 241, 252), "border": (160, 196, 236), "accent": (25, 118, 210),
+               "title": (13, 71, 161), "text": (20, 46, 84)}
+
+
+def _render_algorithm_change_notice(
+    pdf, notes: Sequence[str], title: str = "INRIX algorithm change", colors: Optional[Dict[str, Any]] = None
+) -> None:
+    """Prominent call-out at the top of the PDF (INRIX algorithm changes; also the holiday note)."""
+    colors = colors or NOTICE_WARNING
     cleaned = [_clean_text(note) for note in notes if note]
     cleaned = [note for note in cleaned if note]
     if not cleaned:
@@ -1828,20 +1840,20 @@ def _render_algorithm_change_notice(pdf, notes: Sequence[str]) -> None:
 
     _ensure_space(pdf, height + 12)
     top = pdf.get_y()
-    pdf.set_fill_color(255, 244, 229)
-    pdf.set_draw_color(245, 185, 113)
+    pdf.set_fill_color(*colors["fill"])
+    pdf.set_draw_color(*colors["border"])
     pdf.set_line_width(0.8)
     pdf.rect(pdf.l_margin, top, content_width, height, "FD")
-    pdf.set_fill_color(230, 81, 0)
+    pdf.set_fill_color(*colors["accent"])
     pdf.rect(pdf.l_margin, top, accent_width, height, "F")
 
     text_x = pdf.l_margin + accent_width + pad_x
     pdf.set_xy(text_x, top + pad_top)
-    pdf.set_text_color(179, 60, 0)
+    pdf.set_text_color(*colors["title"])
     pdf.set_font("Helvetica", "B", 11.5)
-    pdf.cell(text_width, title_height, "INRIX algorithm change", ln=1)
+    pdf.cell(text_width, title_height, title, ln=1)
 
-    pdf.set_text_color(93, 46, 0)
+    pdf.set_text_color(*colors["text"])
     pdf.set_font("Helvetica", "", 10.5)
     for index, note in enumerate(cleaned):
         pdf.set_x(text_x)
@@ -2018,6 +2030,7 @@ def build_monitoring_pdf(
     report_date: Optional[date] = None,
     algorithm_notes: Sequence[str] = (),
     excluded_text: Optional[Dict[str, str]] = None,
+    holiday_notes: Sequence[str] = (),
 ) -> bytes:
     if plt is None:
         raise RuntimeError(
@@ -2076,6 +2089,7 @@ def build_monitoring_pdf(
 
     pdf.set_y(banner_top + banner_height + 14)
     _render_algorithm_change_notice(pdf, algorithm_notes)
+    _render_algorithm_change_notice(pdf, holiday_notes, title="Holiday period", colors=NOTICE_INFO)
     excluded_text = excluded_text or {}
     pdf.set_text_color(64, 74, 94)
     pdf.set_font("Helvetica", "", 11)
@@ -2376,6 +2390,19 @@ def _algorithm_notice_html(notes: Sequence[str]) -> str:
     )
 
 
+def _holiday_notice_html(notes: Sequence[str]) -> str:
+    """Email call-out for a holiday period (shown under any algorithm-change note)."""
+    if not notes:
+        return ""
+    paragraphs = "".join(f'<p style="margin:0 0 4px 0;">{html.escape(note)}</p>' for note in notes)
+    return (
+        '<div style="margin:0 0 16px 0;padding:10px 14px;background-color:#e8f1fc;'
+        'border:1px solid #a0c4ec;border-left:5px solid #1976d2;border-radius:6px;color:#142e54;">'
+        '<p style="margin:0 0 4px 0;font-weight:bold;color:#0d47a1;">Holiday period</p>'
+        f"{paragraphs}</div>"
+    )
+
+
 def _plural(count: int, singular: str, plural: str) -> str:
     return f"{count} {singular if count == 1 else plural}"
 
@@ -2424,6 +2451,7 @@ def build_email_html(
     report_date: Optional[date] = None,
     algorithm_notes: Sequence[str] = (),
     excluded_sections: Iterable[str] = (),
+    holiday_notes: Sequence[str] = (),
 ) -> str:
     resolved_report_date = report_date or _resolve_report_date(filters)
     readable_report_date = _format_report_date(resolved_report_date)
@@ -2438,6 +2466,7 @@ def build_email_html(
     html_output = f"""
     <div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;">
         {_algorithm_notice_html(algorithm_notes)}
+        {_holiday_notice_html(holiday_notes)}
         <p>Your report for <strong>{readable_report_date}</strong> is attached: <strong>{html.escape(counts)}</strong>.</p>
         <p style="margin-top:16px;">&mdash; {EMAIL_SENDER_NAME}</p>
     </div>
@@ -2498,6 +2527,7 @@ def build_report(
         "anomalies": len(anomaly_rows),
         "excluded_sections": [key for key in algorithm_changes.REPORT_SECTION_ORDER if key in excluded],
         "algorithm_notes": list(impact["notes"]),
+        "holiday_notes": [] if "anomalies" in excluded else holidays.report_notes(report_date),
     }
     has_rows = changepoint_rows or enduring_rows or enduring_reported_rows or anomaly_rows
     if not has_rows and not excluded:
@@ -2527,6 +2557,7 @@ def build_report(
         report_date=report_date,
         algorithm_notes=pdf_impact["notes"],
         excluded_text=pdf_impact["excluded_text"],
+        holiday_notes=result["holiday_notes"],
     )
     result["html"] = build_email_html(
         filters,
@@ -2537,6 +2568,7 @@ def build_report(
         report_date=report_date,
         algorithm_notes=impact["notes"],
         excluded_sections=result["excluded_sections"],
+        holiday_notes=result["holiday_notes"],
     )
     result["changepoints"] = len(enriched_rows)
     result["enduring_changepoints"] = len(enriched_enduring_rows)

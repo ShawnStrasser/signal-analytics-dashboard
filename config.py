@@ -67,6 +67,12 @@ MAX_BEFORE_AFTER_SMALL_MULTIPLES_ENTITIES = 12
 # Threshold applied to anomaly monitoring score when selecting segments
 ANOMALY_MONITORING_THRESHOLD = 4.0
 
+# Anomaly severity is scored against a full day of 15-minute samples (06:00-21:00 = 60), and segments with
+# fewer samples than the minimum that day are skipped. Without this, a segment with a few readings that were
+# all anomalous outranked real incidents (e.g. when INRIX data thinned over Thanksgiving 2026).
+ANOMALY_FULL_DAY_SAMPLES = 60
+ANOMALY_MIN_DAY_SAMPLES = 45
+
 # Threshold applied to changepoint severity score before surfacing results
 CHANGEPOINT_SEVERITY_THRESHOLD = 30.0
 
