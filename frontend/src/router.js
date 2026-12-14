@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-// Route-level code splitting: each page (and its heavy deps such as ECharts,
-// Leaflet, canvas-confetti) loads only when first visited.
+// Route-level code splitting: each page (and its heavy deps such as ECharts
+// and Leaflet) loads only when first visited.
 const TravelTime = () => import('./views/TravelTime.vue')
 const Anomalies = () => import('./views/Anomalies.vue')
 const BeforeAfter = () => import('./views/BeforeAfter.vue')

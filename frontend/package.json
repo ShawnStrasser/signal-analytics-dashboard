@@ -25,8 +25,7 @@
     "leaflet-draw": "*",
     "apache-arrow": "*",
     "html2canvas": "*",
-    "jspdf": "*",
-    "canvas-confetti": "^1.9.3"
+    "jspdf": "*"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "*",

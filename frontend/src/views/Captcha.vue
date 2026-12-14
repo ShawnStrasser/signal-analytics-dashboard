@@ -28,21 +28,7 @@
         width="630"
         height="480"
       ></canvas>
-      <div id="status-message" ref="statusMessageRef"></div>
-      <div v-if="showVictoryPrompt" class="victory-panel">
-        <p class="victory-message">
-          You have proven your humanity in a sea of AI hacker bots!
-          Ready to enter the site or play again?
-        </p>
-        <div class="victory-actions">
-          <button class="victory-enter" type="button" @click="enterSite">
-            Enter the Site
-          </button>
-          <button class="victory-replay" type="button" @click="playAgain">
-            Play Again
-          </button>
-        </div>
-      </div>
+      <div id="status-message" ref="statusMessageRef" role="status" aria-live="polite"></div>
     </div>
   </div>
 </template>
@@ -51,13 +37,11 @@
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { fetchCaptchaStatus, requestCaptchaNonce, submitCaptchaSolve } from '../utils/captchaSession'
-import confetti from 'canvas-confetti'
 
 const canvasRef = ref(null)
 const statusMessageRef = ref(null)
 const challengeColorRef = ref(null)
-const difficulty = ref('medium')
-const showVictoryPrompt = ref(false)
+const difficulty = ref('easy')
 const captchaNonce = ref('')
 
 const difficultyOptions = [
@@ -68,28 +52,14 @@ const difficultyOptions = [
 
 let activeDifficulty = difficulty.value
 let difficultyResetHandler = null
-let enterSiteHandler = null
-let replayHandler = null
 let verificationInProgress = false
-
-const enterSite = () => {
-  if (typeof enterSiteHandler === 'function') {
-    enterSiteHandler()
-  }
-}
-
-const playAgain = () => {
-  if (typeof replayHandler === 'function') {
-    Promise.resolve(replayHandler()).catch(err =>
-      console.error('Failed to restart captcha challenge:', err)
-    )
-  }
-}
 
 const router = useRouter()
 const route = useRoute()
 
 const FALLBACK_REDIRECT = '/travel-time'
+// How long the "Verified" message shows before entering the site
+const VERIFIED_MESSAGE_MS = 700
 
 function computeRedirectTarget() {
   const { redirect } = route.query
@@ -108,168 +78,9 @@ function redirectAfterVerification() {
 let detachCanvasListeners = () => {}
 let cancelAnimation = () => {}
 let detachResizeListener = () => {}
-let stopVictoryCelebration = () => {}
-let startVictoryCelebration = () => {}
-let teardownConfettiEngine = () => {}
+let redirectTimer = 0
+let isUnmounted = false
 
-const confettiColors = ['#ef4444', '#f97316', '#fcd34d', '#34d399', '#38bdf8', '#c084fc']
-let confettiCanvas = null
-let confettiEngine = null
-let victoryCelebrationActive = false
-let victoryCelebrationTimer = 0
-let detachConfettiResize = () => {}
-
-const initializeConfettiEngine = () => {
-  if (confettiEngine || typeof window === 'undefined') {
-    return
-  }
-  confettiCanvas = document.createElement('canvas')
-  confettiCanvas.className = 'global-confetti-canvas'
-  document.body.appendChild(confettiCanvas)
-
-  const applyCanvasSizing = () => {
-    if (!confettiCanvas) {
-      return
-    }
-    const ratio = Math.min(window.devicePixelRatio || 1, 2)
-    confettiCanvas.style.position = 'fixed'
-    confettiCanvas.style.top = '0'
-    confettiCanvas.style.left = '0'
-    confettiCanvas.style.width = '100vw'
-    confettiCanvas.style.height = '100vh'
-    confettiCanvas.style.pointerEvents = 'none'
-    confettiCanvas.style.zIndex = '9999'
-    confettiCanvas.width = Math.floor(window.innerWidth * ratio)
-    confettiCanvas.height = Math.floor(window.innerHeight * ratio)
-  }
-
-  applyCanvasSizing()
-  const handleResize = () => applyCanvasSizing()
-  window.addEventListener('resize', handleResize)
-  detachConfettiResize = () => window.removeEventListener('resize', handleResize)
-
-  confettiEngine = confetti.create(confettiCanvas, {
-    resize: true,
-    // Keep rendering on the main thread so we can safely resize the canvas later.
-    useWorker: false,
-    disableForReducedMotion: false,
-  })
-}
-
-const emitLocalizedConfetti = (canvasEl, x, y) => {
-  if (!confettiEngine || !canvasEl) {
-    return
-  }
-  const rect = canvasEl.getBoundingClientRect()
-  const originX = (rect.left + (x / canvasEl.width) * rect.width) / window.innerWidth
-  const originY = (rect.top + (y / canvasEl.height) * rect.height) / window.innerHeight
-  confettiEngine({
-    particleCount: 40,
-    spread: 65,
-    startVelocity: 50,
-    gravity: 1.1,
-    scalar: 0.9,
-    ticks: 70,
-    colors: confettiColors,
-    origin: { x: originX, y: originY },
-    drift: (Math.random() - 0.5) * 0.6,
-  })
-}
-
-const emitVictoryBurst = (intensity = 1) => {
-  if (!confettiEngine) {
-    return
-  }
-  const mobileScalar = window.innerWidth <= 640 ? 0.85 : 1.15
-  const mobileCountFactor = window.innerWidth <= 640 ? 0.75 : 1
-  const randomOrigin = () => ({
-    x: Math.random(),
-    y: 0.05 + Math.random() * 0.9,
-  })
-
-  confettiEngine({
-    particleCount: Math.floor(220 * intensity * mobileCountFactor),
-    spread: 140 + Math.random() * 40,
-    startVelocity: 70 + Math.random() * 15,
-    gravity: 0.75,
-    ticks: 110,
-    scalar: mobileScalar,
-    drift: (Math.random() - 0.5) * 1.5,
-    colors: confettiColors,
-    origin: randomOrigin(),
-  })
-
-  confettiEngine({
-    particleCount: Math.floor(120 * intensity * mobileCountFactor),
-    spread: 90,
-    startVelocity: 85,
-    decay: 0.92,
-    gravity: 1.3,
-    scalar: mobileScalar * 0.65,
-    colors: confettiColors,
-    origin: randomOrigin(),
-    drift: (Math.random() - 0.5) * 1.6,
-  })
-
-  confettiEngine({
-    particleCount: Math.floor(80 * intensity * mobileCountFactor),
-    spread: 45,
-    startVelocity: 60,
-    gravity: 2.4,
-    scalar: mobileScalar * 0.5,
-    ticks: 60,
-    origin: { x: Math.random(), y: 0.95 },
-    colors: confettiColors,
-  })
-}
-
-stopVictoryCelebration = () => {
-  victoryCelebrationActive = false
-  if (victoryCelebrationTimer) {
-    window.clearTimeout(victoryCelebrationTimer)
-    victoryCelebrationTimer = 0
-  }
-}
-
-startVictoryCelebration = () => {
-  stopVictoryCelebration()
-  if (!confettiEngine) {
-    return
-  }
-  victoryCelebrationActive = true
-  const celebrationStart = Date.now()
-
-  const loop = () => {
-    if (!victoryCelebrationActive) {
-      return
-    }
-    const elapsed = Date.now() - celebrationStart
-    if (elapsed >= 3000) {
-      stopVictoryCelebration()
-      return
-    }
-    emitVictoryBurst(1.1 + Math.random() * 0.4)
-    victoryCelebrationTimer = window.setTimeout(loop, 230 + Math.random() * 170)
-  }
-
-  emitVictoryBurst(1.4)
-  emitVictoryBurst(1.2)
-  loop()
-}
-
-teardownConfettiEngine = () => {
-  stopVictoryCelebration()
-  if (confettiEngine?.reset) {
-    confettiEngine.reset()
-  }
-  confettiEngine = null
-  if (confettiCanvas) {
-    confettiCanvas.remove()
-    confettiCanvas = null
-  }
-  detachConfettiResize()
-  detachConfettiResize = () => {}
-}
 watch(
   difficulty,
   (next, prev) => {
@@ -277,8 +88,6 @@ watch(
       return
     }
     activeDifficulty = next
-    showVictoryPrompt.value = false
-    stopVictoryCelebration()
     if (typeof difficultyResetHandler === 'function') {
       difficultyResetHandler()
     }
@@ -300,7 +109,6 @@ onMounted(async () => {
   if (!ctx) {
     return
   }
-  initializeConfettiEngine()
 
   try {
     const status = await fetchCaptchaStatus()
@@ -458,7 +266,6 @@ onMounted(async () => {
   let offsetX = 0
   let offsetY = 0
   let isVerified = false
-  let redirected = false
 
   let isSignalMoving = false
   let signalMoveX = 2
@@ -476,7 +283,6 @@ onMounted(async () => {
   let isMovementPending = false
   let movementStartDeadline = 0
   let pendingLaunchMode = 'normal'
-  let allowPostVictoryMotion = false
   let pendingInitPromise = null
 
   function applyResponsiveScaling() {
@@ -736,12 +542,7 @@ onMounted(async () => {
       return
     }
 
-    if (isVerified && !allowPostVictoryMotion) {
-      syncPlacedLights(dropZones)
-      return
-    }
-
-    if (!isVerified && activeDifficulty === 'easy') {
+    if (isVerified || activeDifficulty === 'easy') {
       syncPlacedLights(dropZones)
       return
     }
@@ -1011,8 +812,8 @@ onMounted(async () => {
     draw()
   }
 
-  async function completeVerification(wasMoving = false) {
-    if (showVictoryPrompt.value || verificationInProgress) {
+  async function completeVerification() {
+    if (isVerified || verificationInProgress) {
       return
     }
     if (!captchaNonce.value) {
@@ -1030,14 +831,13 @@ onMounted(async () => {
       await submitCaptchaSolve(captchaNonce.value, { metrics, finalState })
       captchaNonce.value = ''
       isVerified = true
-      allowPostVictoryMotion = wasMoving
-      emitVictoryBurst(1.3)
-      showVictoryPrompt.value = true
-      startVictoryCelebration()
+      updateStatus('Verified', 'success verified')
+      if (!isUnmounted) {
+        redirectTimer = window.setTimeout(redirectAfterVerification, VERIFIED_MESSAGE_MS)
+      }
     } catch (error) {
       console.error('Captcha verification failed:', error)
       isVerified = false
-      allowPostVictoryMotion = false
       let message = 'Verification failed. Please try again.'
       if (error?.response?.error === 'invalid_or_expired_nonce') {
         message = 'This challenge expired. Fetching a new one...'
@@ -1046,8 +846,6 @@ onMounted(async () => {
       }
       updateStatus(message, 'error')
       captchaNonce.value = ''
-      showVictoryPrompt.value = false
-      stopVictoryCelebration()
       await loadCaptchaNonce({ announceReady: false })
       await init()
     } finally {
@@ -1062,13 +860,11 @@ onMounted(async () => {
     placedLights[dragTarget.id] = true
     dragTarget.isPlaced = true
     recordSuccessfulPlacement(dragTarget.id, zone.id)
-    emitLocalizedConfetti(canvas, zone.x, zone.y)
 
     const allPlaced = Object.values(placedLights).every(status => status === true)
 
     if (allPlaced) {
-      const wasMoving = isSignalMoving
-      completeVerification(wasMoving)
+      completeVerification()
     } else {
       //updateStatus(`${dragTarget.id.charAt(0).toUpperCase() + dragTarget.id.slice(1)} placed correctly!`, 'success')
       window.setTimeout(() => {
@@ -1100,7 +896,7 @@ onMounted(async () => {
   }
 
   function handleResize() {
-    if (isVerified || showVictoryPrompt.value || verificationInProgress) {
+    if (isVerified || verificationInProgress) {
       return
     }
     if (resizeFrameId) {
@@ -1118,9 +914,7 @@ onMounted(async () => {
     }
 
     pendingInitPromise = (async () => {
-      stopVictoryCelebration()
       canvas.classList.remove('dragging')
-      showVictoryPrompt.value = false
       resetInteractionTracking()
 
       if (!captchaNonce.value) {
@@ -1134,7 +928,6 @@ onMounted(async () => {
       applyResponsiveScaling()
 
       isVerified = false
-      redirected = false
       isDragging = false
       dragTarget = null
       isSignalMoving = false
@@ -1150,7 +943,6 @@ onMounted(async () => {
       isMovementPending = false
       movementStartDeadline = 0
       pendingLaunchMode = 'normal'
-      allowPostVictoryMotion = false
       updateStatus('')
 
       defineComponents()
@@ -1177,27 +969,10 @@ onMounted(async () => {
   detachResizeListener = () => window.removeEventListener('resize', handleResize)
 
   difficultyResetHandler = () => {
-    redirected = false
-    stopVictoryCelebration()
-    void init()
-  }
-
-  enterSiteHandler = () => {
-    if (redirected) {
+    if (isVerified) {
       return
     }
-    redirected = true
-    stopVictoryCelebration()
-    showVictoryPrompt.value = false
-    redirectAfterVerification()
-  }
-
-  replayHandler = async () => {
-    redirected = false
-    stopVictoryCelebration()
-    showVictoryPrompt.value = false
-    await loadCaptchaNonce({ announceReady: false })
-    await init()
+    void init()
   }
 
   detachCanvasListeners = removeListeners
@@ -1213,14 +988,12 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
+  window.clearTimeout(redirectTimer)
   detachCanvasListeners()
   detachResizeListener()
   cancelAnimation()
-  stopVictoryCelebration()
   difficultyResetHandler = null
-  enterSiteHandler = null
-  replayHandler = null
-  teardownConfettiEngine()
 })
 </script>
 
@@ -1352,80 +1125,14 @@ h2 {
   transition: color 0.2s;
 }
 
-.victory-panel {
-  margin-top: 18px;
-  padding: 18px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #ecfccb 0%, #d9f99d 100%);
-  border: 1px solid #bbf7d0;
-  text-align: left;
-  animation: victory-pop 0.35s ease-out;
-}
-
-.victory-message {
-  margin: 0 0 14px 0;
-  color: #065f46;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.victory-actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.victory-enter,
-.victory-replay {
-  border: none;
-  border-radius: 999px;
-  padding: 10px 18px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.2s ease;
-  min-width: 140px;
-  max-width: 240px;
-  width: auto;
-  flex: 0 1 auto;
-}
-
-.victory-enter {
-  background-color: #047857;
-  color: #f0fdf4;
-  box-shadow: 0 8px 20px rgba(4, 120, 87, 0.25);
-}
-
-.victory-enter:hover {
-  transform: translateY(-1px);
-  background-color: #059669;
-}
-
-.victory-replay {
-  background-color: #fff;
-  color: #1d4ed8;
-  border: 2px solid #bfdbfe;
-}
-
-.victory-replay:hover {
-  transform: translateY(-1px);
-  background-color: #eff6ff;
-}
-
-@keyframes victory-pop {
-  0% {
-    opacity: 0;
-    transform: scale(0.9);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 .success {
   color: #16a34a;
+}
+
+.verified::before {
+  content: '\2713';
+  content: '\2713' / '';
+  margin-right: 6px;
 }
 
 .error {
@@ -1434,15 +1141,6 @@ h2 {
 
 .warning {
   color: #f59e0b;
-}
-
-:global(.global-confetti-canvas) {
-  pointer-events: none;
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  z-index: 9999;
 }
 
 @media (max-width: 640px) {
@@ -1482,22 +1180,6 @@ h2 {
   .difficulty-name {
     font-size: 0.9rem;
   }
-
-  .victory-actions {
-    flex-direction: column;
-    align-items: center;
-  }
-
-  .victory-enter,
-  .victory-replay {
-    width: auto;
-    min-width: 0;
-    max-width: 140px;
-    padding: 9px 12px;
-    font-size: 0.85rem;
-    text-align: center;
-  }
-
 }
 
 @media (max-width: 420px) {

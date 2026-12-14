@@ -77,7 +77,6 @@ export default defineConfig({
           if (id.includes('echarts') || id.includes('zrender')) return 'vendor-echarts'
           if (id.includes('leaflet')) return 'vendor-leaflet'
           if (id.includes('apache-arrow') || id.includes('flatbuffers')) return 'vendor-arrow'
-          if (id.includes('canvas-confetti')) return 'vendor-confetti'
           if (id.includes('vuetify')) return 'vendor-vuetify'
           if (id.includes('/vue') || id.includes('pinia') || id.includes('@vue')) return 'vendor-vue'
           return 'vendor'
